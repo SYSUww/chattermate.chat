@@ -27,6 +27,7 @@ limitations under the License.
  */
 export const NAVIGATION_DENYLIST: RegExp[] = [
   /^\/api\//,
+  /^\/help\//,
   /^\/widget/,
   /^\/webclient/,
   /^\/shopify/,

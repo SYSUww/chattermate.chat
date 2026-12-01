@@ -26,7 +26,7 @@ from app.models.permission import Permission, role_permissions
 from uuid import uuid4
 from app.api import ai_setup as ai_setup_router
 from app.core.auth import get_current_user, require_permissions
-from app.core.security import decrypt_api_key
+from app.core.security import decrypt_api_key, encrypt_api_key
 from app.models.schemas.ai_config import AIConfigCreate, AIConfigUpdate
 from pydantic import SecretStr
 from app.database import get_db
@@ -544,6 +544,84 @@ def test_update_ai_config_openai_compatible_base_url_only_validates_existing_key
     data = response.json()
     assert data["config"]["model_type"] == "OPENAI_COMPATIBLE"
 
+
+@pytest.fixture
+def saved_gateway_config(db, test_ai_config):
+    test_ai_config.model_type = AIModelType.OPENAI_COMPATIBLE
+    test_ai_config.settings = {"base_url": "http://chattermate-plan:1455/v1"}
+    test_ai_config.encrypted_api_key = encrypt_api_key("saved-test-key")
+    db.commit()
+    return test_ai_config
+
+
+def test_update_ai_config_reuses_saved_key_for_same_target(client, db, saved_gateway_config):
+    original_key = saved_gateway_config.encrypted_api_key
+    with patch.object(ai_setup_router.ChatAgent, "test_api_key", new=AsyncMock(return_value=True)) as test_key:
+        response = client.put("/api/ai/config", json={
+            "model_type": "OPENAI_COMPATIBLE",
+            "model_name": "gpt-6-sol",
+            "base_url": " http://chattermate-plan:1455/v1 ",
+            "reuse_saved_api_key": True,
+        })
+
+    assert response.status_code == 200
+    test_key.assert_awaited_once_with(api_key="saved-test-key", model_type=AIModelType.OPENAI_COMPATIBLE,
+                                      model_name="gpt-6-sol", base_url="http://chattermate-plan:1455/v1")
+    db.refresh(saved_gateway_config)
+    assert saved_gateway_config.encrypted_api_key == original_key
+    assert saved_gateway_config.model_name == "gpt-6-sol"
+    assert "api_key" not in response.json()["config"]
+
+
+@pytest.mark.parametrize("change", [
+    {"base_url": "https://another-provider.example/v1"},
+    {"model_type": "OPENAI", "base_url": None},
+    {"api_key": "new-test-key"},
+])
+def test_update_ai_config_rejects_ineligible_key_reuse(client, db, saved_gateway_config, change):
+    original_key = saved_gateway_config.encrypted_api_key
+    with patch.object(ai_setup_router, "decrypt_api_key") as decrypt, \
+         patch.object(ai_setup_router.ChatAgent, "test_api_key", new=AsyncMock(return_value=True)) as test_key:
+        response = client.put("/api/ai/config", json={
+            "model_type": "OPENAI_COMPATIBLE",
+            "model_name": "gpt-6-sol",
+            "base_url": "http://chattermate-plan:1455/v1",
+            "reuse_saved_api_key": True,
+            **change,
+        })
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["type"] == "saved_api_key_unavailable"
+    decrypt.assert_not_called()
+    test_key.assert_not_awaited()
+    db.refresh(saved_gateway_config)
+    assert saved_gateway_config.encrypted_api_key == original_key
+
+
+def test_update_ai_config_rejects_key_reuse_after_concurrent_rotation(client, db, saved_gateway_config):
+    rotated_key = encrypt_api_key("rotated-test-key")
+
+    async def rotate_key(**kwargs):
+        assert kwargs["api_key"] == "saved-test-key"
+        saved_gateway_config.encrypted_api_key = rotated_key
+        db.commit()
+        return True
+
+    with patch.object(ai_setup_router.ChatAgent, "test_api_key", side_effect=rotate_key):
+        response = client.put("/api/ai/config", json={
+            "model_type": "OPENAI_COMPATIBLE",
+            "model_name": "gpt-6-sol",
+            "base_url": "http://chattermate-plan:1455/v1",
+            "reuse_saved_api_key": True,
+        })
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["type"] == "ai_config_conflict"
+    db.refresh(saved_gateway_config)
+    assert saved_gateway_config.encrypted_api_key == rotated_key
+    assert saved_gateway_config.model_name == "gpt-4o-mini"
+
+
 @pytest.mark.parametrize("payload", [
     {"model_type": "OPENAI_COMPATIBLE", "model_name": "x", "base_url": "https://attacker.example/v1"},
     {"model_type": "OPENAI", "model_name": "gpt-4o-mini"},
@@ -804,3 +882,25 @@ def test_public_only_policy_refuses_an_internal_base_url_on_update(client, db, t
     })
     assert response.status_code == 400
     assert response.json()["detail"]["type"] == "invalid_base_url"
+
+
+def test_public_only_policy_allows_configured_plan_gateway_on_setup_and_update(client, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "OUTBOUND_URL_POLICY", "public_only")
+    base_url = "http://127.0.0.1:1455/v1"
+    monkeypatch.setattr(settings, "CHATGPT_PLAN_GATEWAY_URL", base_url)
+    payload = {"model_type": "OPENAI_COMPATIBLE", "model_name": "local-model",
+               "api_key": "plan-key", "base_url": base_url}
+
+    with patch.object(ai_setup_router.ChatAgent, "test_api_key", new_callable=AsyncMock, return_value=True) as key_test:
+        setup = client.post("/api/ai/setup", json=payload)
+        assert setup.status_code == 200
+        update = client.put("/api/ai/config", json={**payload, "model_name": "another-model"})
+        assert update.status_code == 200
+        assert key_test.await_count == 2
+
+    payload["base_url"] = f"{base_url}/other"
+    with patch.object(ai_setup_router.ChatAgent, "test_api_key", new_callable=AsyncMock) as key_test:
+        update = client.put("/api/ai/config", json=payload)
+        assert update.status_code == 400
+        key_test.assert_not_awaited()

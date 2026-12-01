@@ -29,9 +29,10 @@ from app.models.schemas.ai_config import AIConfigCreate, AIConfigResponse, AISet
 from sqlalchemy.orm import Session
 import os
 
-from app.models.ai_config import AIModelType
+from app.models.ai_config import AIConfig, AIModelType
 from app.core.model_catalog import DEFAULT_CHATTERMATE_MODEL, is_known_provider, list_providers, requires_base_url
-from app.core.outbound_policy import OutboundTargetBlocked, check_outbound_target
+from app.core.outbound_policy import OutboundTargetBlocked
+from app.utils.agno_utils import check_model_base_url
 
 # Try to import enterprise modules
 try:
@@ -63,11 +64,11 @@ def check_custom_models_feature_access(current_user: User, db: Session):
         )
 
 
-def require_allowed_base_url(base_url: str | None) -> None:
+def require_allowed_base_url(model_type: str, base_url: str | None) -> None:
     """Refuse a base URL the outbound policy forbids, in this endpoint's error
     shape. The live key test calls it from the server, so this runs first."""
     try:
-        check_outbound_target(base_url, "Base URL")
+        check_model_base_url(model_type, base_url)
     except OutboundTargetBlocked as e:
         raise HTTPException(
             status_code=400,
@@ -151,7 +152,7 @@ async def setup_ai(
             return response
         
         # Regular custom model setup
-        require_allowed_base_url(config_data.base_url)
+        require_allowed_base_url(config_data.model_type, config_data.base_url)
         # Test API key before creating config
         try:
             # Live-validate the key+model for any BYO-key provider. This is also
@@ -299,6 +300,28 @@ async def update_ai_config(
                 status_code=404,
                 detail="No active AI configuration found to update"
             )
+
+        config_id = current_config.id
+        base_url = config_data.base_url
+        api_key = config_data.api_key.get_secret_value() if config_data.api_key else None
+        saved_state = None
+        if config_data.reuse_saved_api_key:
+            base_url = (base_url or "").strip() or None
+            saved_base_url = (current_config.settings or {}).get("base_url") or ""
+            if (api_key or not current_config.encrypted_api_key
+                    or model_is_hosted(current_config.model_type)
+                    or current_config.model_type != config_data.model_type
+                    or not isinstance(saved_base_url, str)
+                    or saved_base_url.strip() != (base_url or "")):
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "error": "Saved API key unavailable",
+                        "type": "saved_api_key_unavailable",
+                        "details": "Reload the configuration to reuse the saved key, or enter an API key for the selected provider and Base URL."
+                    }
+                )
+            saved_state = _credential_reuse_state(current_config)
         
         # Check if using ChatterMate model
         if HAS_ENTERPRISE and config_data.model_type.lower() == 'chattermate' and config_data.model_name.lower() == 'chattermate':
@@ -325,9 +348,7 @@ async def update_ai_config(
             logger.info(f"ChatterMate AI config updated for org {current_user.organization_id}")
         else:
             require_own_key_to_leave_hosted(current_config, config_data)
-            # For custom model, validate API key and/or base_url first if either is
-            # changing in this request.
-            require_allowed_base_url(config_data.base_url)
+            require_allowed_base_url(config_data.model_type, base_url)
             model_type_upper = config_data.model_type.upper()
             if is_known_provider(model_type_upper):
                 provider_needs_base_url = requires_base_url(model_type_upper)
@@ -335,7 +356,7 @@ async def update_ai_config(
                 # Required up front regardless of whether the API key is being
                 # resent - a base_url-only update (e.g. rotating the endpoint while
                 # keeping the existing key) must not skip this check.
-                if provider_needs_base_url and not config_data.base_url:
+                if provider_needs_base_url and not base_url:
                     raise HTTPException(
                         status_code=400,
                         detail={
@@ -345,22 +366,16 @@ async def update_ai_config(
                         }
                     )
 
-                # Live-validate whenever the API key or (for a base_url provider) the
-                # base_url is changing - a base_url-only change must be tested
-                # against the existing key rather than persisted unchecked.
-                if config_data.api_key or (provider_needs_base_url and config_data.base_url):
+                # Explicitly reusing the key still verifies access to the requested model.
+                if api_key or saved_state is not None or (provider_needs_base_url and base_url):
                     try:
-                        test_api_key_value = (
-                            config_data.api_key.get_secret_value()
-                            if config_data.api_key
-                            else decrypt_api_key(current_config.encrypted_api_key)
-                        )
+                        test_api_key_value = api_key or decrypt_api_key(current_config.encrypted_api_key)
                         release_connection(db)  # not held through the live key test
                         is_valid = await ChatAgent.test_api_key(
                             api_key=test_api_key_value,
                             model_type=config_data.model_type,
                             model_name=config_data.model_name,
-                            base_url=config_data.base_url
+                            base_url=base_url
                         )
                         if not is_valid:
                             raise HTTPException(
@@ -383,18 +398,31 @@ async def update_ai_config(
                             }
                         )
 
-            # Determine the API key to use
-            api_key = None  # None indicates no change
-            if config_data.api_key:
-                api_key = config_data.api_key.get_secret_value()
+            if saved_state is not None:
+                # The validation released the transaction. Lock and reload the row
+                # before using its stored key so a concurrent edit cannot be overwritten.
+                latest = (db.query(AIConfig)
+                          .filter(AIConfig.id == config_id, AIConfig.is_active.is_(True))
+                          .populate_existing()
+                          .with_for_update()
+                          .one_or_none())
+                if latest is None or _credential_reuse_state(latest) != saved_state:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "error": "AI configuration changed",
+                            "type": "ai_config_conflict",
+                            "details": "The configuration changed during validation. Reload the page and try again."
+                        }
+                    )
 
             # Update AI configuration
             updated_config = ai_config_repo.update_config(
-                config_id=current_config.id,
+                config_id=config_id,
                 model_type=config_data.model_type,
                 model_name=config_data.model_name,
                 api_key=api_key,
-                base_url=config_data.base_url
+                base_url=base_url
             )
             
             logger.info(f"AI config updated for org {current_user.organization_id}")
@@ -422,6 +450,11 @@ async def update_ai_config(
             status_code=500,
             detail="Failed to update AI configuration"
         )
+
+
+def _credential_reuse_state(config: AIConfig) -> tuple:
+    return (config.model_type, config.model_name, (config.settings or {}).get("base_url"),
+            config.encrypted_api_key)
 
 
 def require_own_key_to_leave_hosted(current_config, config_data) -> None:

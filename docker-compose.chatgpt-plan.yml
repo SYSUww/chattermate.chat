@@ -1,0 +1,25 @@
+# Optional companion for an existing local ChatterMate development stack.
+name: chattermate-plan
+
+services:
+  chattermate-plan:
+    image: ${CHATTERMATE_DEV_BACKEND_IMAGE:-chattermate-backend}
+    command: ["python", "-m", "uvicorn", "chatgpt_plan.gateway:app", "--host", "0.0.0.0", "--port", "1455", "--no-access-log", "--no-proxy-headers"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports:
+      - "127.0.0.1:1455:1455"
+    volumes:
+      - ./backend/chatgpt_plan:/app/chatgpt_plan:ro
+      - plan_state:/state
+    networks:
+      - chattermate
+    restart: unless-stopped
+
+networks:
+  chattermate:
+    external: true
+    name: ${CHATTERMATE_DEV_NETWORK:-chattermate_app-network}
+
+volumes:
+  plan_state:

@@ -37,6 +37,7 @@ class AIConfigUpdate(BaseModel):
     model_type: Optional[AIModelType] = None
     model_name: Optional[str] = None
     api_key: Optional[SecretStr] = None
+    reuse_saved_api_key: bool = False
     settings: Optional[Dict] = None
     base_url: Optional[str] = None
 

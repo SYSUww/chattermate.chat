@@ -1,0 +1,11 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1
+
+RUN pip install --no-cache-dir fastapi==0.137.2 uvicorn==0.55.0 httpx==0.29.0 \
+    python-jose==3.5.0 cryptography==50.0.1
+
+COPY chatgpt_plan /app/chatgpt_plan
+
+CMD ["python", "-m", "uvicorn", "chatgpt_plan.gateway:app", "--host", "0.0.0.0", "--port", "1455", "--no-access-log", "--no-proxy-headers"]

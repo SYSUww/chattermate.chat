@@ -14,15 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import  api  from './api'
-import type { AIConfigResponse, AISetupResponse, AIProvider } from '@/types/ai'
+import api from './api'
+import type { AIConfigResponse, AIProvider } from '@/types/ai'
 
-export interface AIConfig {
+interface AIConfigRequest {
   model_type: string;
   model_name: string;
-  api_key: string;
   base_url?: string;
-  settings?: Record<string, unknown>;
 }
 
 export const aiService = {
@@ -31,16 +29,16 @@ export const aiService = {
     return response.data.providers
   },
 
-  async getOrganizationConfig(): Promise<AIConfig> {
+  async getOrganizationConfig(): Promise<AIConfigResponse> {
     const response = await api.get('/ai/config')
     return response.data
   },
 
-  async setupAI(config: AIConfig): Promise<void> {
+  async setupAI(config: AIConfigRequest & { api_key: string }): Promise<void> {
     await api.post('/ai/setup', config)
   },
   
-  async updateAI(config: AIConfig): Promise<void> {
+  async updateAI(config: AIConfigRequest & { api_key?: string; reuse_saved_api_key?: boolean }): Promise<void> {
     await api.put('/ai/config', config)
   },
 }

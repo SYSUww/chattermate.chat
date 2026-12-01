@@ -25,16 +25,21 @@ limitations under the License.
  */
 
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching'
-import { NavigationRoute, registerRoute } from 'workbox-routing'
+import { registerRoute } from 'workbox-routing'
 import { NetworkFirst, CacheFirst } from 'workbox-strategies'
 import { clientsClaim } from 'workbox-core'
 import { initializeApp } from 'firebase/app'
 import { getMessaging, onBackgroundMessage } from 'firebase/messaging/sw'
 import { SW_MESSAGE, conversationSessionUrl } from './pwa/pushContract'
-import { NAVIGATION_DENYLIST } from './pwa/navigationDenylist'
+import { isDeniedNavigation } from './pwa/navigationDenylist'
 import { versionedIcon } from './config/appIcons'
 
 declare let self: ServiceWorkerGlobalScope
+
+const appScope = new URL(self.registration.scope)
+const configUrl = new URL('config.js', appScope)
+const appClients = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+  .filter((client) => client.url.startsWith(appScope.href))
 
 // A new worker waits until the page asks it to take over, so an agent is
 // never reloaded mid-reply. The page prompts and then posts SKIP_WAITING.
@@ -53,11 +58,11 @@ cleanupOutdatedCaches()
 
 // SPA navigation fallback. What it must not swallow lives in
 // ./pwa/navigationDenylist, which is testable without ServiceWorker globals.
-registerRoute(
-  new NavigationRoute(createHandlerBoundToURL('index.html'), {
-    denylist: NAVIGATION_DENYLIST,
-  }),
-)
+registerRoute(({ request, url }) => {
+  if (request.mode !== 'navigate' || !url.href.startsWith(appScope.href)) return false
+  const appPath = '/' + url.pathname.slice(appScope.pathname.length)
+  return !isDeniedNavigation(appPath + url.search)
+}, createHandlerBoundToURL('index.html'))
 
 // Runtime config is substituted per-environment at container start, so it must
 // never be precached. NetworkFirst (not StaleWhileRevalidate): online clients
@@ -65,7 +70,7 @@ registerRoute(
 // could keep credentialed traffic pointed at a rotated-away endpoint. The
 // cache only serves offline boots.
 registerRoute(
-  ({ url }) => url.origin === self.location.origin && url.pathname === '/config.js',
+  ({ url }) => url.origin === configUrl.origin && url.pathname === configUrl.pathname,
   new NetworkFirst({ cacheName: 'runtime-config', networkTimeoutSeconds: 3 }),
 )
 
@@ -82,7 +87,7 @@ registerRoute(
 // config.js assigns to `self`, which exists in worker scope; importScripts is
 // synchronous and bypasses the SW's own fetch handling.
 try {
-  self.importScripts('/config.js')
+  self.importScripts(configUrl.href)
 } catch {
   // Absent in `vite dev` (config.js is served but not always present) and on
   // any deployment that bakes its config at build time — the env fallbacks
@@ -122,15 +127,15 @@ if (firebaseConfig.apiKey) {
       // alone: it throws the colours away and tints the silhouette. Pointing this
       // at the colour PWA icon is why it rendered as a grey blob — the whole
       // square is opaque, so the silhouette is a square.
-      icon: versionedIcon('/pwa-192x192.png'),
-      badge: versionedIcon('/notification-badge-96.png'),
+      icon: versionedIcon(new URL('pwa-192x192.png', appScope).href),
+      badge: versionedIcon(new URL('notification-badge-96.png', appScope).href),
       // One stacked notification per conversation (or per notification otherwise)
       tag: sessionId || payload.data?.notification_id || undefined,
       data: payload.data,
     })
 
     // Let any open windows refresh their in-app notification state
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    appClients().then((clients) => {
       clients.forEach((client) =>
         client.postMessage({ eventType: SW_MESSAGE.BACKGROUND_NOTIFICATION, data: payload.data }),
       )
@@ -143,9 +148,10 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close()
 
   const url = conversationSessionUrl(event.notification.data?.session_id)
+  const browserUrl = new URL(url.replace(/^\//, ''), appScope).href
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
+    appClients().then(async (clients) => {
       // Prefer the focused window so a background tab isn't yanked to the session
       const client = clients.find((c) => c.focused) ?? clients[0]
       if (client) {
@@ -154,13 +160,13 @@ self.addEventListener('notificationclick', (event) => {
           // navigate() rejects for windows this SW doesn't control
           // (hard-reloaded or first-visit tabs) — fall back to messaging the
           // page so the in-app router performs the navigation.
-          await client.navigate(url)
+          await client.navigate(browserUrl)
         } catch {
           client.postMessage({ eventType: SW_MESSAGE.OPEN_CONVERSATION, url })
         }
         return
       }
-      return self.clients.openWindow(url)
+      return self.clients.openWindow(browserUrl)
     }),
   )
 })

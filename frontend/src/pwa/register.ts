@@ -72,8 +72,9 @@ async function promptForUpdate(reload: (reloadPage?: boolean) => Promise<void>) 
 export function setupPWA() {
   if (!('serviceWorker' in navigator) || isShopifyEmbedded()) return
 
-  // Clients from pre-PWA deployments still hold the Firebase-only worker that
-  // Firebase's getToken() self-registered; drop it so only one SW owns scope /.
+  // Remove the old Firebase worker for this app without touching other apps
+  // hosted on the same origin.
+  const legacyWorkerUrl = `${window.location.origin}${import.meta.env.BASE_URL}firebase-messaging-sw.js`
   navigator.serviceWorker
     .getRegistrations()
     .then((registrations) => {
@@ -83,7 +84,7 @@ export function setupPWA() {
           registration.waiting?.scriptURL ||
           registration.installing?.scriptURL ||
           ''
-        if (scriptUrl.endsWith('firebase-messaging-sw.js')) {
+        if (scriptUrl === legacyWorkerUrl) {
           registration.unregister()
         }
       })
@@ -114,14 +115,17 @@ export async function getSWRegistration(): Promise<ServiceWorkerRegistration | u
     navigator.serviceWorker.ready,
     new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), SW_READY_TIMEOUT_MS)),
   ])
-  if (ready) return ready
+  const scope = `${window.location.origin}${import.meta.env.BASE_URL}`
+  const forThisApp = (registration: ServiceWorkerRegistration) =>
+    import.meta.env.BASE_URL === '/' || registration.scope === scope
+  if (ready && forThisApp(ready)) return ready
 
   // A slow first install is still a worker on its way: wait it out, so push
   // registers this visit instead of reading as failed. No worker at all (vite
   // dev, a failed registration) is still undefined.
   const pending = await navigator.serviceWorker.getRegistration().catch(() => undefined)
   const worker = pending?.installing ?? pending?.waiting
-  if (!pending || !worker) return undefined
+  if (!pending || !worker || !forThisApp(pending)) return undefined
   return (await activates(worker)) ? pending : undefined
 }
 

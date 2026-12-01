@@ -50,6 +50,8 @@ export default defineConfig(({ command, mode }) => {
   
   // Also load standard Vite env files
   const env = loadEnv(mode, process.cwd(), '')
+  const basePath = (process.env.VITE_BASE_PATH || env.VITE_BASE_PATH || '').replace(/^\/+|\/+$/g, '')
+  const base = basePath ? `/${basePath}/` : '/'
 
   if (command === 'build' && !(process.env.VITE_FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY)) {
     console.warn(
@@ -60,6 +62,7 @@ export default defineConfig(({ command, mode }) => {
   }
 
   return {
+  base,
   plugins: [
     // The widget preview draws with the build's chat UI layer too
     widgetExtensionPlugin(),
@@ -92,19 +95,20 @@ export default defineConfig(({ command, mode }) => {
       // Registration is manual (src/pwa/register.ts) so the Shopify App Bridge
       // script stays the first script tag and embedded contexts never register.
       injectRegister: false,
+      scope: base,
       manifest: {
         name: 'ChatterMate',
         short_name: 'ChatterMate',
         description: 'Agent console for ChatterMate — handle customer chats anywhere.',
-        start_url: '/',
-        scope: '/',
+        start_url: base,
+        scope: base,
         display: 'standalone',
         background_color: THEME_COLORS.dark,
         theme_color: THEME_COLORS.dark,
         icons: [
-          { src: versionedIcon('/pwa-192x192.png'), sizes: '192x192', type: 'image/png' },
-          { src: versionedIcon('/pwa-512x512.png'), sizes: '512x512', type: 'image/png' },
-          { src: versionedIcon('/pwa-maskable-512x512.png'), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: versionedIcon(`${base}pwa-192x192.png`), sizes: '192x192', type: 'image/png' },
+          { src: versionedIcon(`${base}pwa-512x512.png`), sizes: '512x512', type: 'image/png' },
+          { src: versionedIcon(`${base}pwa-maskable-512x512.png`), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       injectManifest: {
@@ -125,7 +129,7 @@ export default defineConfig(({ command, mode }) => {
   },
   server: {
     headers: {
-      'Service-Worker-Allowed': '/',
+      'Service-Worker-Allowed': base,
     },
     // Allow ngrok and other tunnel services for Shopify embedded app development
     allowedHosts: [

@@ -28,7 +28,7 @@ const INSTAGRAM_AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize'
  * redirect_uri, so it must be registered as a Valid OAuth Redirect URI and is
  * sent to the server to exchange the code against.
  */
-export const META_OAUTH_CALLBACK_PATH = '/meta-oauth-callback.html'
+export const META_OAUTH_CALLBACK_PATH = `${import.meta.env.BASE_URL}meta-oauth-callback.html`
 
 /**
  * Origins Embedded Signup posts its result from.
