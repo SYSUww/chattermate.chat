@@ -1,0 +1,103 @@
+name: chattermate-wayne
+
+x-backend: &backend-runtime
+  image: chattermate-wayne/backend:${CHATTERMATE_RELEASE:-20261201}
+  env_file:
+    - path: ./runtime.env
+      format: raw
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  volumes:
+    - ./data/uploads:/app/uploads
+    - ./data/fastembed_cache:/tmp/fastembed_cache
+  restart: unless-stopped
+  logging: &rotated-logs
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  frontend:
+    image: chattermate-wayne/frontend:${CHATTERMATE_RELEASE:-20261201}
+    ports:
+      - 127.0.0.1:18980:80
+    environment:
+      VITE_API_URL: https://digital.everbuddy.care/tab/chattermate/api/v1
+      VITE_WS_URL: wss://digital.everbuddy.care/tab/chattermate
+      VITE_WIDGET_URL: https://digital.everbuddy.care/tab/chattermate
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *rotated-logs
+
+  backend:
+    <<: *backend-runtime
+    ports:
+      - 127.0.0.1:18981:8000
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8000/health]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 6
+    mem_limit: 1400m
+
+  knowledge_processor:
+    <<: *backend-runtime
+    command: [python, -m, app.workers.knowledge_processor]
+    mem_limit: 800m
+
+  chattermate-plan:
+    image: chattermate-wayne/plan:${CHATTERMATE_RELEASE:-20261201}
+    environment:
+      CHATGPT_PLAN_CALLBACK_PORT: "1456"
+    ports:
+      - 127.0.0.1:18982:1455
+    volumes:
+      - plan_state:/state
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *rotated-logs
+
+  db:
+    image: pgvector/pgvector:0.8.2-pg16@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
+    environment:
+      POSTGRES_USER: chattermate
+      POSTGRES_PASSWORD: ${CHATTERMATE_DB_PASSWORD:?set in .env}
+      POSTGRES_DB: chattermate
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=60]
+    healthcheck:
+      test: [CMD, pg_isready, -U, chattermate, -d, chattermate]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *rotated-logs
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    volumes:
+      - redis_data:/data
+    command: [redis-server, --appendonly, "yes", --maxmemory, 96mb, --maxmemory-policy, allkeys-lru]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *rotated-logs
+
+volumes:
+  postgres_data:
+  redis_data:
+  plan_state:

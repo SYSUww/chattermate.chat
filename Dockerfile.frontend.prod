@@ -14,6 +14,8 @@ RUN apt-get update && apt-get install -y \
 # An image build bundles the chat UI layer when the enterprise module is present
 # (frontend/scripts/widget-ext.ts); the committed public bundles never do.
 ENV CHATTERMATE_IMAGE_BUILD=1
+ARG VITE_BASE_PATH=/
+ENV VITE_BASE_PATH=${VITE_BASE_PATH}
 
 # Copy package files first
 COPY frontend/package*.json ./
@@ -65,4 +67,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 
 # Use entrypoint script
 ENTRYPOINT ["/docker-entrypoint.sh"]
-CMD ["nginx", "-g", "daemon off;"] 
+CMD ["nginx", "-g", "daemon off;"]

@@ -1,5 +1,6 @@
 static/
 .env
+/deploy/wayne/runtime.env
 *.ipynb
 *.key
 logs/

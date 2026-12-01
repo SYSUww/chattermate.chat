@@ -18,6 +18,7 @@ import { io, Socket } from 'socket.io-client'
 import { ref } from 'vue'
 import emitter from '@/utils/emitter'
 import { getWsUrl } from '@/config/api'
+import { socketEndpoint } from '@/utils/socketEndpoint'
 
 class SocketService {
   private socket: Socket | null = null
@@ -39,8 +40,9 @@ class SocketService {
     // Use the runtime-resolved WS URL (window.APP_CONFIG → VITE_WS_URL → localhost),
     // same as every other consumer. Reading import.meta.env directly baked the
     // published image to ws://localhost:8000 and broke self-hosted dashboards.
-    const apiUrl = getWsUrl()
-    this.socket = io(apiUrl + namespace, {
+    const { url, path } = socketEndpoint(getWsUrl(), namespace)
+    this.socket = io(url, {
+      path,
       transports: ['websocket', 'polling'],
       withCredentials: true,
       autoConnect: true,

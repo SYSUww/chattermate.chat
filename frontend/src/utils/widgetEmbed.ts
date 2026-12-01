@@ -17,11 +17,13 @@ limitations under the License.
 import { getApiUrl } from '@/config/api'
 import { WIDGET_INSTALL_GUIDE_URL, WORDPRESS_PLUGIN_URL } from '@/config/docs'
 
-// The loader (chattermate.min.js) is served by THIS frontend, so resolve its
-// origin at snippet-generation time from where the dashboard is running — no
-// build-time VITE_WIDGET_URL bake, so a self-hosted install just works.
 function getLoaderOrigin(): string {
   return typeof window !== 'undefined' ? window.location.origin : ''
+}
+
+// The loader is served by this frontend, including on a deployed subpath.
+function getLoaderBaseUrl(): string {
+  return `${getLoaderOrigin()}${import.meta.env.BASE_URL.replace(/\/$/, '')}`
 }
 
 /**
@@ -57,7 +59,7 @@ export function developerEmailHref(snippet: string): string {
 }
 
 export function buildWidgetEmbed(widgetId: string, requireTokenAuth?: boolean): string {
-  const loaderOrigin = getLoaderOrigin()
+  const loaderOrigin = getLoaderBaseUrl()
   const apiUrl = getApiUrl()
   if (requireTokenAuth) {
     return `<!-- Get token from your backend: POST /api/v1/generate-token with API key -->
