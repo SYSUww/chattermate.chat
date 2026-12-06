@@ -32,7 +32,7 @@ const templateOf = (source: string) =>
     source.slice(source.indexOf('<template>'), source.lastIndexOf('</template>'))
 
 /**
- * "Powered by ChatterMate" shows on every plan, in the chat panel and in Ask AI.
+ * Branding shows on every plan, in the chat panel and in Ask AI.
  */
 
 vi.mock('@/composables/useWidgetSocket', async () => (await import('./widgetHarness')).socketModule())
@@ -59,17 +59,28 @@ describe('the widget footer', () => {
         expect(brandLink()).toBeDefined()
     })
 
+    it('links the everbuddy footer to its website in a new tab when configured', async () => {
+        wrapper = (await mountWidget({
+            customization: { customization_metadata: { footer_brand: 'everbuddy' } },
+        })).wrapper
+        const link = wrapper.get('a.cm-footer__brand')
+        expect(link.text()).toBe('Powered by everbuddy')
+        expect(link.attributes('href')).toBe('https://everbuddy.care/')
+        expect(link.attributes('target')).toBe('_blank')
+        expect(link.attributes('rel')).toContain('noopener')
+    })
+
     // The chat, the workflow screens and the unavailable screen each draw the footer,
     // and one mount only reaches one of them. The link lives in PanelFooter alone,
     // with nothing hiding it, so every screen shows it.
     it('draws the link from PanelFooter only, unconditionally', () => {
         const withLink = Object.entries(panelSources)
-            .filter(([, source]) => templateOf(source).includes('href="https://chattermate.chat"'))
+            .filter(([, source]) => templateOf(source).includes('class="cm-footer__brand"'))
             .map(([name]) => name)
         expect(withLink).toEqual(['PanelFooter.vue'])
 
         const template = templateOf(panelSources['PanelFooter.vue'])
-        const links = template.match(/<a\b[^>]*href="https:\/\/chattermate\.chat"[^>]*>/g) ?? []
+        const links = template.match(/<a\b[^>]*class="cm-footer__brand"[^>]*>/g) ?? []
         expect(links.length).toBeGreaterThan(0)
         links.forEach(link => expect(link).not.toContain('v-if'))
     })
