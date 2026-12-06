@@ -20,6 +20,7 @@ import { io, Socket } from 'socket.io-client'
 import type { HumanAgent, SocketError } from '../types/widget'
 import { getErrorMessage, isReauthorizingRefusal, REAUTHORIZING_REFUSALS } from '../types/widget'
 import { widgetEnv } from '../webclient/widget-env'
+import { socketEndpoint } from '../utils/socketEndpoint'
 import { livePresence, type WidgetPresence } from '../utils/widgetPresence'
 import { localTokenStore, readTokenClaims } from './useConversationToken'
 import { currentHostPage, isFramed } from '../webclient/frame-session'
@@ -197,7 +198,9 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
     }
 
     const initializeSocket = (sessionId: string) => {
-        socket = io(`${widgetEnv.WS_URL}/widget`, {
+        const { url, path } = socketEndpoint(widgetEnv.WS_URL, '/widget')
+        socket = io(url, {
+            path,
             transports: ['websocket'],
             reconnection: true,
             // Keep trying. The old cap of 5 attempts was ~15s of backoff, so a

@@ -16,6 +16,7 @@ limitations under the License.
 
 import copy
 import re
+import httpx
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 from openai import AsyncOpenAI, OpenAI
@@ -51,6 +52,34 @@ class PinnedOpenAIChat(OpenAIChat):
     def get_async_client(self):
         return AsyncOpenAI(**{**self._get_client_params(),
                               "http_client": guarded_async_http_client(follow_redirects=True)})
+
+
+class PlanGatewayChat(OpenAIChat):
+    """Only the operator-configured plan gateway can use this private transport."""
+
+    def get_client(self):
+        return OpenAI(**{**self._get_client_params(),
+                         "http_client": httpx.Client(timeout=120, follow_redirects=False, trust_env=False)})
+
+    def get_async_client(self):
+        return AsyncOpenAI(**{**self._get_client_params(),
+                              "http_client": httpx.AsyncClient(timeout=120, follow_redirects=False, trust_env=False)})
+
+
+def matching_plan_gateway(model_type: str, base_url: Optional[str]) -> Optional[str]:
+    """Return the trusted Base URL only when the model and target match exactly."""
+    configured = settings.CHATGPT_PLAN_GATEWAY_URL.strip().rstrip("/")
+    if (configured and model_type.upper() == "OPENAI_COMPATIBLE"
+            and (base_url or "").strip().rstrip("/") == configured):
+        return configured
+    return None
+
+
+def check_model_base_url(model_type: str, base_url: Optional[str]) -> Optional[str]:
+    gateway = matching_plan_gateway(model_type, base_url)
+    if not gateway:
+        check_outbound_target(base_url, "Base URL")
+    return gateway
 
 
 # Dated snapshot suffix: OpenAI's "-2026-08-01", Anthropic's "-20260801".
@@ -135,9 +164,13 @@ def create_model(model_type: str, api_key: str, model_name: str, max_tokens: int
             if not base_url:
                 raise ValueError("base_url is required for OPENAI_COMPATIBLE")
             # Re-checked on every build, not only on save: DNS can change.
-            check_outbound_target(base_url, "Base URL")
-            base_url = re.sub(r'/chat/completions/?$', '', base_url.strip(), flags=re.IGNORECASE).rstrip('/')
-            model_cls = PinnedOpenAIChat if public_only() else OpenAIChat
+            gateway = check_model_base_url(model_type, base_url)
+            if gateway:
+                base_url = gateway
+                model_cls = PlanGatewayChat
+            else:
+                base_url = re.sub(r'/chat/completions/?$', '', base_url.strip(), flags=re.IGNORECASE).rstrip('/')
+                model_cls = PinnedOpenAIChat if public_only() else OpenAIChat
             return model_cls(api_key=api_key, id=model_name, base_url=base_url,
                              **openai_request_kwargs(model_type, model_name, max_tokens, response_format))
         elif model_type == 'ANTHROPIC':
@@ -261,4 +294,4 @@ async def test_model_api_key(api_key: str, model_type: str, model_name: str, bas
         return True
     except Exception as e:
         logger.error(f"API key test failed: {str(e)}")
-        return False 
+        return False

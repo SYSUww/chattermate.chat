@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { ref, onMounted } from 'vue'
-import { aiService, type AIConfig } from '@/services/ai'
+import { computed, ref, onMounted } from 'vue'
+import { aiService } from '@/services/ai'
 import type { AIProvider } from '@/types/ai'
 
 export function useAISetup() {
@@ -36,6 +36,20 @@ export function useAISetup() {
   const hasExistingConfig = ref(false)
   /** The provider the saved config uses; the form's provider changes as the user types. */
   const savedProvider = ref('')
+  const savedBaseUrl = ref('')
+  const canReuseApiKey = computed(() =>
+    hasExistingConfig.value &&
+    savedProvider.value !== 'chattermate' &&
+    savedProvider.value === setupConfig.value.provider &&
+    savedBaseUrl.value === setupConfig.value.baseUrl.trim()
+  )
+
+  const rememberSavedConfig = () => {
+    hasExistingConfig.value = true
+    savedProvider.value = setupConfig.value.provider
+    savedBaseUrl.value = setupConfig.value.baseUrl.trim()
+    setupConfig.value.apiKey = ''
+  }
 
   // Provider catalog is served by the backend (GET /ai/providers) — single source
   // of truth. Values are normalized to lowercase to match the save/load flow, which
@@ -60,11 +74,10 @@ export function useAISetup() {
       setupConfig.value = {
         provider: config.model_type.toLowerCase(),
         model: config.model_name,
-        apiKey: config.api_key,
+        apiKey: '',
         baseUrl: (config.settings?.base_url as string) || ''
       }
-      hasExistingConfig.value = true
-      savedProvider.value = setupConfig.value.provider
+      rememberSavedConfig()
     } catch (err: unknown) {
       const response = (err as { response?: { status?: number; data?: { detail?: { details?: string; error?: string } } } }).response;
       if (response?.status !== 404 && response?.data?.detail?.error !== 'AI configuration not found') {
@@ -90,9 +103,9 @@ export function useAISetup() {
         model_type: setupConfig.value.provider.toUpperCase(),
         model_name: setupConfig.value.model,
         api_key: setupConfig.value.apiKey,
-        base_url: setupConfig.value.baseUrl || undefined,
+        base_url: setupConfig.value.baseUrl.trim() || undefined,
       })
-      savedProvider.value = setupConfig.value.provider
+      rememberSavedConfig()
       return true
     } catch (err: unknown) {
       const apiError = (err as { response?: { data?: { detail?: { details?: string; error?: string } } } }).response?.data?.detail;
@@ -107,13 +120,16 @@ export function useAISetup() {
     try {
       error.value = ''
       isLoading.value = true
+      const credentials = canReuseApiKey.value && !setupConfig.value.apiKey
+        ? { reuse_saved_api_key: true }
+        : { api_key: setupConfig.value.apiKey }
       await aiService.updateAI({
         model_type: setupConfig.value.provider.toUpperCase(),
         model_name: setupConfig.value.model,
-        api_key: setupConfig.value.apiKey,
-        base_url: setupConfig.value.baseUrl || undefined,
+        base_url: setupConfig.value.baseUrl.trim() || undefined,
+        ...credentials,
       })
-      savedProvider.value = setupConfig.value.provider
+      rememberSavedConfig()
       return true
     } catch (err: unknown) {
       const apiError = (err as { response?: { data?: { detail?: { details?: string; error?: string } } } }).response?.data?.detail;
@@ -139,6 +155,7 @@ export function useAISetup() {
     loadProviders,
     loadExistingConfig,
     hasExistingConfig,
-    savedProvider
+    savedProvider,
+    canReuseApiKey,
   }
 }

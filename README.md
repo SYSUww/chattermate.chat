@@ -498,6 +498,8 @@ docker compose down
 docker compose logs -f
 ```
 
+For a local development stack, you can [connect a ChatGPT plan](backend/chatgpt_plan/README.md) for eligible model requests.
+
 ### Method 3: Manual Installation
 
 <details>

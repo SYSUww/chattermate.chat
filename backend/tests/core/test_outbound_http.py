@@ -31,6 +31,7 @@ import openai
 import pytest
 from agno.models.openai import OpenAIChat
 from agno.tools.mcp import SSEClientParams, StreamableHTTPClientParams
+from fastapi import HTTPException
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamablehttp_client
 
@@ -307,6 +308,34 @@ class TestAIModelWiring:
             client.models.list()
         assert refused_by_policy(exc.value)
         assert recorder.dialled == [(PUBLIC_IP, 443)]
+
+    @pytest.mark.asyncio
+    async def test_configured_plan_gateway_does_not_follow_redirects(self, public_only, dns, monkeypatch):
+        dns["chattermate-plan"] = ["172.20.0.3"]
+        base_url = "http://chattermate-plan:1455/v1"
+        monkeypatch.setattr(settings, "CHATGPT_PLAN_GATEWAY_URL", base_url)
+        model = create_model("OPENAI_COMPATIBLE", "plan-key", "m", base_url=base_url + "/")
+        model.max_retries = 0
+        requests = []
+
+        def redirect(request):
+            requests.append((str(request.url), request.headers["authorization"]))
+            return httpx.Response(307, headers={"Location": "http://169.254.169.254/latest/"})
+
+        with model.get_client() as client, pytest.raises(openai.APIStatusError):
+            client._client._transport = httpx.MockTransport(redirect)
+            client.models.list()
+        async with model.get_async_client() as client:
+            client._client._transport = httpx.MockTransport(redirect)
+            with pytest.raises(openai.APIStatusError):
+                await client.models.list()
+
+        assert requests == [(f"{base_url}/models", "Bearer plan-key")] * 2
+        with pytest.raises(OutboundTargetBlocked):
+            check_outbound_target(base_url, "MCP server URL")
+        with pytest.raises(HTTPException) as exc:
+            create_model("OPENAI_COMPATIBLE", "key", "m", base_url=f"{base_url}/other")
+        assert "must be a public address" in exc.value.detail
 
 
 class TestMCPWiring:

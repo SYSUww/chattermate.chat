@@ -73,7 +73,8 @@ const {
   saveAISetup,
   updateAISetup,
   hasExistingConfig,
-  savedProvider
+  savedProvider,
+  canReuseApiKey,
 } = useAISetup()
 
 // Set initial tab based on enterprise availability
@@ -91,9 +92,6 @@ watch([hasExistingConfig, setupConfig], ([hasConfig, config]) => {
     }
   }
 }, { deep: true, immediate: true })
-
-// API key is always required for our supported providers
-const showApiKey = computed(() => true)
 
 // Sentinel value for the "Custom model ID" dropdown option
 const CUSTOM_MODEL = '__custom__'
@@ -652,17 +650,18 @@ const subtitle = computed(() =>
                   </p>
                 </div>
 
-                <div v-if="showApiKey" class="form-group">
+                <div class="form-group">
                   <label for="apiKey">API Key</label>
                   <input
                     id="apiKey"
                     type="password"
                     v-model="setupConfig.apiKey"
-                    :required="showApiKey"
-                    placeholder="sk-..."
+                    :required="!canReuseApiKey"
+                    :placeholder="canReuseApiKey ? 'Saved API key' : 'sk-...'"
                     class="form-control form-control-mono"
                   />
-                  <p class="key-hint">
+                  <p v-if="canReuseApiKey" class="key-hint">Leave blank to keep the saved API key.</p>
+                  <p v-else class="key-hint">
                     Your API key will be encrypted and stored securely.<template v-if="selectedProvider?.api_key_url">&nbsp;&nbsp;<a
                       :href="selectedProvider.api_key_url"
                       target="_blank"

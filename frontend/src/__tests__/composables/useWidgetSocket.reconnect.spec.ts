@@ -27,6 +27,7 @@ describe('widget socket reconnection', () => {
   type Handler = (...args: any[]) => void
 
   const handlers = new Map<string, Handler[]>()
+  let ioUrl: string
   let ioOptions: any
   let socket: any
 
@@ -54,7 +55,8 @@ describe('widget socket reconnection', () => {
         handlers.set(event, [...(handlers.get(event) || []), handler])
       })
     }
-    ;(globalThis as any).__ioFactory = (_url: string, options: any) => {
+    ;(globalThis as any).__ioFactory = (url: string, options: any) => {
+      ioUrl = url
       ioOptions = options
       return socket
     }
@@ -88,6 +90,18 @@ describe('widget socket reconnection', () => {
     // rest of its life re-presenting one the server has already rejected.
     widget.setToken('token-2')
     expect(currentAuth().conversation_token).toBe('token-2')
+  })
+
+  it('puts the deployment prefix in the transport path', async () => {
+    const previousConfig = window.APP_CONFIG
+    window.APP_CONFIG = { ...previousConfig, WS_URL: 'wss://support.example.com/tab/chat/' }
+    try {
+      await connectWidget()
+      expect(ioUrl).toBe('wss://support.example.com/widget')
+      expect(ioOptions.path).toBe('/tab/chat/socket.io')
+    } finally {
+      window.APP_CONFIG = previousConfig
+    }
   })
 
   /** A conversation token for `customerId` (only the claims matter here). */

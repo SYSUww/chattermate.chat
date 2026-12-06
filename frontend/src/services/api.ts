@@ -115,7 +115,7 @@ function isFramed(): boolean {
 
 /** Signs the user out locally and sends them to the login page. */
 function signOut() {
-  document.cookie = 'user_info=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;'
+  document.cookie = `user_info=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${import.meta.env.BASE_URL};`
   // Remove any cached auth state so guards don't think we're logged in
   try {
     userService.clearCurrentUser()
